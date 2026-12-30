@@ -110,7 +110,7 @@
     .tile-ico {
       width: 44px; height: 44px; margin: 0 auto 10px; border-radius: 12px;
       background: #2a2154; border: 1px solid var(--gold);
-      display: grid; place-items: center; font-size: 20px; font-weight: 800; color: var(--gold);
+      display: grid; place-items: center; font-size: 13px; font-weight: 800; color: var(--gold);
     }
     .tile-name { font-size: 17px; font-weight: 800; }
     .tile-desc { font-size: 13px; color: var(--muted); margin-top: 4px; }
@@ -305,6 +305,18 @@
       </details>
     </section>
 
+    <section class="card" id="botBillingSection">
+      <div class="row-between">
+        <h2 class="sec-title">봇별 Pi 사용 과금</h2>
+        <span class="qr-badge" style="margin:0;">Pi SDK v2.0</span>
+      </div>
+      <div class="hub-list" id="botBillingList"></div>
+      <div class="sub-box" id="botQuotaBox" style="margin-top:12px;">
+        <strong>봇 크레딧 원장</strong>
+        결제 완료된 봇 이용권이 여기에 표시됩니다.
+      </div>
+    </section>
+
     <section class="card" id="networkSection">
       <h2 class="sec-title">분산 연동망 (8대 모듈 · 엔드포인트 승인 연동)</h2>
       <div class="action-stack">
@@ -434,6 +446,15 @@
         { tier: "3차 노드", count: 45, share: "30%" }
       ]
     };
+
+    const BOT_PLANS = [
+      { id: "bot-asi-penny", name: "삐니 상담 봇", pi: 0.5, credits: 20 },
+      { id: "bot-robot-ops", name: "로봇 관제 봇", pi: 1.0, credits: 10 },
+      { id: "bot-ubi-audit", name: "UBI 정산 봇", pi: 0.3, credits: 50 },
+      { id: "bot-village-guide", name: "마을 안내 봇", pi: 0.2, credits: 30 }
+    ];
+
+    const botCredits = JSON.parse(localStorage.getItem("hkwb_bot_credits") || "{}");
 
     const LANGS = [
       "1. 한국어","2. English","3. 日本語","4. 中文(简体)","5. 中文(繁體)","6. Español","7. Français","8. Deutsch",
@@ -594,6 +615,66 @@
       document.getElementById("hubList").innerHTML = HUBS.map(
         ([t, d]) => `<div class="hub-item"><strong>${t}</strong>${d}</div>`
       ).join("");
+    }
+
+    function renderBotBilling() {
+      const box = document.getElementById("botBillingList");
+      if (!box) return;
+      box.innerHTML = BOT_PLANS.map(b => `
+        <div class="hub-item">
+          <strong>${b.name}</strong>
+          <div>비용: ${b.pi} π · ${b.credits}회</div>
+          <div style="margin-top:6px;color:var(--gold);">보유: ${botCredits[b.id] || 0}회</div>
+          <button class="pill-btn" style="margin-top:8px;width:100%;" onclick="payForBot('${b.id}')">Pi로 결제</button>
+        </div>
+      `).join("");
+      document.getElementById("botQuotaBox").innerHTML =
+        `<strong>봇 크레딧 원장</strong>` +
+        BOT_PLANS.map(b => `${b.name}: ${botCredits[b.id] || 0}회`).join(" · ");
+    }
+
+    function grantBotCredits(botId) {
+      const plan = BOT_PLANS.find(b => b.id === botId);
+      if (!plan) return;
+      botCredits[botId] = (botCredits[botId] || 0) + plan.credits;
+      localStorage.setItem("hkwb_bot_credits", JSON.stringify(botCredits));
+      renderBotBilling();
+      toast(`${plan.name} ${plan.credits}회 지급 완료`);
+    }
+
+    function payForBot(botId) {
+      const plan = BOT_PLANS.find(b => b.id === botId);
+      if (!plan) return;
+      if (window.Pi && typeof window.Pi.createPayment === "function") {
+        window.Pi.createPayment(
+          {
+            amount: plan.pi,
+            memo: `HK-WEB3 ${plan.name} (${plan.credits}회)`,
+            metadata: { botId: plan.id, ref: "ljw2358" }
+          },
+          {
+            onReadyForServerApproval: async (paymentId) => {
+              await fetch("/api/pi/approve", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ paymentId, botId: plan.id })
+              });
+            },
+            onReadyForServerCompletion: async (paymentId, txid) => {
+              const res = await fetch("/api/pi/complete", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ paymentId, txid, botId: plan.id })
+              });
+              if (res.ok) grantBotCredits(botId);
+            },
+            onCancel: () => toast("결제가 취소되었습니다."),
+            onError: () => toast("결제 중 오류가 발생했습니다.")
+          }
+        );
+      } else {
+        toast(`${plan.name} (${plan.pi} π) — Pi 브라우저에서 /api/pi/approve·complete 연동 후 결제됩니다.`);
+      }
     }
 
     function renderWhitepapers() {
@@ -797,6 +878,7 @@
 
     initLangs();
     initHubs();
+    renderBotBilling();
     renderWhitepapers();
     renderFaqs();
     drawQr();
